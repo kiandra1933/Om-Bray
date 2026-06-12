@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OM BRAY | Premium Offline</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Bahnschrift', sans-serif; background: #0f172a; color: white; min-height: 100vh; }
+        .nav-link { font-family: 'Poppins', sans-serif; font-weight: 600; padding: 8px 16px; cursor: pointer; transition: 0.3s; }
+        .nav-link.active { background: #0d9488; color: white; }
+        .glass { background: rgba(255, 255, 255, 0.03); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        @media print { .no-print { display: none; } body { background: white; color: black; } }
+    </style>
+</head>
+<body class="flex flex-col min-h-screen">
+
+<div id="app" class="flex-grow">
+    <div id="login-screen" class="flex items-center justify-center min-h-screen">
+        <div class="glass p-10 rounded-3xl w-full max-w-sm text-center">
+            <h1 class="text-4xl mb-8 text-teal-400 font-bold">OM BRAY</h1>
+            <input id="user" type="text" placeholder="Username" class="w-full p-4 mb-4 rounded-xl bg-slate-900 border border-slate-700 outline-none">
+            <input id="pass" type="password" placeholder="Password" class="w-full p-4 mb-8 rounded-xl bg-slate-900 border border-slate-700 outline-none">
+            <button onclick="login()" class="w-full py-4 bg-teal-600 rounded-xl font-bold">LOGIN</button>
+        </div>
+    </div>
+
+    <div id="main-content" class="hidden">
+        <nav class="glass mx-6 mt-6 p-4 flex justify-between items-center rounded-2xl no-print">
+            <h2 class="text-xl font-bold text-teal-400">OM BRAY POS</h2>
+            <div class="flex gap-1">
+                <button onclick="showPage('dashboard')" id="nav-dashboard" class="nav-link rounded-xl">Dashboard</button>
+                <button onclick="showPage('kasir')" id="nav-kasir" class="nav-link rounded-xl">Kasir</button>
+                <button onclick="showPage('produk')" id="nav-produk" class="nav-link rounded-xl">Produk</button>
+                <button onclick="showPage('laporan')" id="nav-laporan" class="nav-link rounded-xl">Laporan</button>
+            </div>
+            <button onclick="logout()" class="text-red-400 text-sm">Logout</button>
+        </nav>
+        <main id="content" class="p-6 max-w-7xl mx-auto"></main>
+    </div>
+</div>
+
+<script>
+    let db = JSON.parse(localStorage.getItem('ombrayy_pos')) || { products: [], transactions: [] };
+    let cart = [];
+    let myChart = null;
+    let editingId = null;
+
+    function saveDB() { localStorage.setItem('ombrayy_pos', JSON.stringify(db)); }
+    function login() { if(document.getElementById('user').value === 'admin' && document.getElementById('pass').value === 'admin') { document.getElementById('login-screen').classList.add('hidden'); document.getElementById('main-content').classList.remove('hidden'); showPage('dashboard'); } }
+    function logout() { location.reload(); }
+    function formatCurrency(n) { return 'Rp ' + n.toLocaleString(); }
+    function getDriveDirectLink(url) { return url.includes('drive.google.com/file/d/') ? `https://lh3.googleusercontent.com/d/${url.split('/d/')[1].split('/')[0]}` : url; }
+
+    function showPage(page) {
+        document.querySelectorAll('.nav-link').forEach(el => el.classList.remove('active'));
+        document.getElementById('nav-' + page)?.classList.add('active');
+        if(page === 'dashboard') renderDashboard();
+        else if(page === 'kasir') renderKasir();
+        else if(page === 'produk') renderProduk();
+        else if(page === 'laporan') renderLaporan();
+    }
+
+    function renderDashboard() {
+        document.getElementById('content').innerHTML = `<div class="glass p-6 rounded-2xl h-80"><canvas id="weeklyChart"></canvas></div>`;
+        const ctx = document.getElementById('weeklyChart').getContext('2d');
+        if (myChart) myChart.destroy();
+        const weeklyData = {};
+        db.transactions.forEach(t => {
+            const date = new Date(t.tgl);
+            const weekKey = `Minggu ${Math.ceil(date.getDate() / 7)} - ${date.toLocaleString('id', {month: 'short'})}`;
+            weeklyData[weekKey] = (weeklyData[weekKey] || 0) + t.total;
+        });
+        myChart = new Chart(ctx, { type: 'bar', data: { labels: Object.keys(weeklyData), datasets: [{ label: 'Omzet per Minggu (Rp)', data: Object.values(weeklyData), backgroundColor: '#0d9488' }] }, options: { responsive: true, maintainAspectRatio: false } });
+    }
+
+    function renderProduk() {
+        document.getElementById('content').innerHTML = `
+            <div class="glass p-6 rounded-2xl max-w-lg mx-auto mb-6">
+                <input id="pName" placeholder="Nama Produk" class="w-full p-2 mb-2 bg-slate-900 rounded border border-slate-700">
+                <input id="pPrice" placeholder="Harga" type="number" class="w-full p-2 mb-2 bg-slate-900 rounded border border-slate-700">
+                <input id="pStock" placeholder="Stok" type="number" class="w-full p-2 mb-2 bg-slate-900 rounded border border-slate-700">
+                <input id="pImg" placeholder="URL Foto" class="w-full p-2 mb-4 bg-slate-900 rounded border border-slate-700">
+                <button onclick="saveProduct()" class="w-full bg-teal-600 py-3 rounded-xl font-bold">${editingId ? 'Update' : 'Simpan'}</button>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                ${db.products.map(p => `
+                    <div class="glass p-4 rounded-2xl flex flex-col items-center text-center">
+                        <img src="${getDriveDirectLink(p.img || '')}" onerror="this.src='https://via.placeholder.com/150'" class="w-32 h-32 rounded-xl object-cover mb-3 bg-slate-800">
+                        <p class="font-bold">${p.name}</p>
+                        <p class="text-teal-400 font-semibold">${formatCurrency(p.price)}</p>
+                        <p class="text-xs text-slate-400 mb-3">Stok: ${p.stock}</p>
+                        <div class="flex gap-2">
+                            <button onclick="editProduct(${p.id})" class="text-blue-400 text-sm">Edit</button>
+                            <button onclick="deleteProduct(${p.id})" class="text-red-400 text-sm">Hapus</button>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    }
+
+    function saveProduct() {
+        const p = { id: editingId || Date.now(), name: document.getElementById('pName').value, price: parseInt(document.getElementById('pPrice').value), stock: parseInt(document.getElementById('pStock').value), img: document.getElementById('pImg').value };
+        if(editingId) db.products = db.products.map(i => i.id === editingId ? p : i);
+        else db.products.push(p);
+        editingId = null; saveDB(); renderProduk();
+    }
+
+    function editProduct(id) {
+        editingId = id; const p = db.products.find(i => i.id === id);
+        document.getElementById('pName').value = p.name; document.getElementById('pPrice').value = p.price;
+        document.getElementById('pStock').value = p.stock; document.getElementById('pImg').value = p.img;
+        window.scrollTo(0, 0);
+    }
+
+    function deleteProduct(id) { if(confirm('Hapus produk?')) { db.products = db.products.filter(i => i.id !== id); saveDB(); renderProduk(); } }
+
+    function renderKasir() {
+        document.getElementById('content').innerHTML = `
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div class="md:col-span-2 grid grid-cols-2 md:grid-cols-3 gap-4">
+                    ${db.products.map(p => `
+                        <button onclick="addToCart(${p.id})" class="p-4 bg-slate-800 rounded-xl border border-slate-700 flex flex-col items-center">
+                            <img src="${getDriveDirectLink(p.img || '')}" onerror="this.src='https://via.placeholder.com/150'" class="w-full aspect-square rounded-xl object-cover mb-3">
+                            <p class="font-bold text-sm">${p.name}</p>
+                            <p class="text-teal-400 text-xs">${formatCurrency(p.price)}</p>
+                        </button>
+                    `).join('')}
+                </div>
+                <div class="glass p-6 rounded-2xl h-fit">
+                    <h2 class="font-bold mb-4">Transaksi</h2>
+                    ${cart.map((i, idx) => `<div class="flex justify-between text-sm mb-1">${i.name} <span>${formatCurrency(i.price)}</span></div>`).join('')}
+                    <div class="mt-4 pt-4 border-t border-slate-700 font-bold">Total: ${formatCurrency(cart.reduce((a,b) => a+b.price, 0))}</div>
+                    <select id="method" class="w-full mt-2 bg-slate-900 p-2 rounded border border-slate-700">
+                        <option value="Cash">Cash</option><option value="Transfer">Transfer</option><option value="QRIS">QRIS</option>
+                    </select>
+                    <button onclick="checkout()" class="w-full mt-4 bg-teal-600 py-2 rounded-xl">Bayar & Cetak</button>
+                </div>
+            </div>
+        `;
+    }
+
+    function addToCart(id) { let p = db.products.find(i => i.id === id); if(p.stock > 0) { cart.push(p); renderKasir(); } else alert('Habis!'); }
+
+    function checkout() {
+        const total = cart.reduce((a,b) => a+b.price, 0);
+        const trans = { id: `OB-${Date.now()}`, tgl: new Date().toLocaleString(), total, items: cart, method: document.getElementById('method').value };
+        db.transactions.push(trans);
+        cart.forEach(c => db.products.find(i => i.id === c.id).stock--);
+        saveDB();
+        const struk = document.createElement('div');
+        struk.innerHTML = `<div style="text-align:center; font-family:monospace; width:200px;"><h3>OM BRAY</h3><p>${trans.tgl}</p><hr>${trans.items.map(i => `<p style="display:flex; justify-content:space-between;">${i.name} <span>${formatCurrency(i.price)}</span></p>`).join('')}<hr><p>Metode: ${trans.method}</p><h3>Total: ${formatCurrency(trans.total)}</h3></div>`;
+        document.body.appendChild(struk); window.print(); document.body.removeChild(struk);
+        cart = []; renderKasir();
+    }
+
+    function renderLaporan() {
+        document.getElementById('content').innerHTML = `
+            <div class="glass p-6 rounded-2xl">
+                <button onclick="exportToExcel()" class="bg-teal-600 px-4 py-2 rounded-xl mb-4 text-sm font-bold">Export Excel</button>
+                <table class="w-full text-sm">
+                    <thead><tr class="text-slate-400 text-left"><th>ID</th><th>Metode</th><th>Total</th></tr></thead>
+                    <tbody>${db.transactions.map(t => `<tr class="border-b border-slate-800"><td>${t.id}</td><td>${t.method}</td><td>${formatCurrency(t.total)}</td></tr>`).join('')}</tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function exportToExcel() {
+        const ws = XLSX.utils.json_to_sheet(db.transactions);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Laporan");
+        XLSX.writeFile(wb, "Laporan_Transaksi.xlsx");
+    }
+
+    window.onload = () => showPage('dashboard');
+</script>
+</body>
+</html>
